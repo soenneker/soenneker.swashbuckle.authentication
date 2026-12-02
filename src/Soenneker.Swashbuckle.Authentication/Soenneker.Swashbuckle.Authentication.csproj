@@ -50,6 +50,6 @@
     <ItemGroup>
         <PackageReference Include="Soenneker.Extensions.Configuration" Version="11.0.921" />
         <PackageReference Include="Soenneker.Extensions.Enumerable" Version="11.0.709" />
-        <PackageReference Include="Soenneker.Extensions.HttpContext" Version="11.0.803" />
+        <PackageReference Include="Soenneker.Extensions.HttpContext" Version="11.0.804" />
     </ItemGroup>
 </Project>
