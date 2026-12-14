@@ -28,6 +28,7 @@ public sealed class SwashbuckleAuthMiddleware
     private readonly RequestDelegate _next;
     private readonly ILogger<SwashbuckleAuthMiddleware> _logger;
 
+    private PathString _indexPath;
     private PathString _uriPath; // store as PathString to avoid conversions
     private bool _localAuthenticationBypassEnabled;
     private string _username = null!;
@@ -62,6 +63,7 @@ public sealed class SwashbuckleAuthMiddleware
             _uriPath = new PathString(configuredUri!);
         }
 
+        _indexPath = _uriPath.Add("/index.html");
         var accessKeys = config.GetSection("Swagger:AccessKeys")
                                .Get<List<string>>();
         if (accessKeys.Populated())
@@ -197,7 +199,7 @@ public sealed class SwashbuckleAuthMiddleware
 
         // On landing page without ?accesskey, clear any old cookie
         PathString path = context.Request.Path; // PathString, no ToString alloc
-        bool onIndex = path.Equals(_uriPath, StringComparison.Ordinal) || path.Equals(_uriPath.Add("/index.html"), StringComparison.Ordinal);
+        bool onIndex = path.Equals(_uriPath, StringComparison.Ordinal) || path.Equals(_indexPath, StringComparison.Ordinal);
 
         if (onIndex && string.IsNullOrEmpty(accessKey))
         {
