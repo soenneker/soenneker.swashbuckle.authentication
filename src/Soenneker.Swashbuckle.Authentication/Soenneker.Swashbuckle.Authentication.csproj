@@ -48,7 +48,7 @@
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="Soenneker.Extensions.Configuration" Version="11.0.923" />
+        <PackageReference Include="Soenneker.Extensions.Configuration" Version="11.0.924" />
         <PackageReference Include="Soenneker.Extensions.Enumerable" Version="11.0.720" />
         <PackageReference Include="Soenneker.Extensions.HttpContext" Version="11.0.817" />
     </ItemGroup>
