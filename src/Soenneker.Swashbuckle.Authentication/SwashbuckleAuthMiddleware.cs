@@ -6,7 +6,6 @@ using Microsoft.Net.Http.Headers;
 using Soenneker.Extensions.Configuration;
 using Soenneker.Extensions.Enumerable;
 using Soenneker.Extensions.HttpContext;
-using Soenneker.Extensions.String;
 using Soenneker.Extensions.Task;
 using Soenneker.Extensions.ValueTask;
 using System;
@@ -53,14 +52,14 @@ public sealed class SwashbuckleAuthMiddleware
         _password = config.GetStringStrict("Swagger:Password");
 
         var configuredUri = config.GetValue<string>("Swagger:Uri");
-        if (configuredUri.IsNullOrEmpty())
+        if (string.IsNullOrEmpty(configuredUri))
         {
             _logger.LogDebug("A swagger uri was not set explicitly, so choosing default '/swagger'");
             _uriPath = new PathString("/swagger");
         }
         else
         {
-            _uriPath = new PathString(configuredUri!);
+            _uriPath = new PathString(configuredUri);
         }
 
         _indexPath = _uriPath.Add("/index.html");
