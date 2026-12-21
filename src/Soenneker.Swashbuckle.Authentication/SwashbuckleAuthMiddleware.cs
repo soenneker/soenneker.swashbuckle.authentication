@@ -7,8 +7,9 @@ using Soenneker.Extensions.Configuration;
 using Soenneker.Extensions.Enumerable;
 using Soenneker.Extensions.HttpContext;
 using Soenneker.Extensions.Task;
-using Soenneker.Extensions.ValueTask;
 using System;
+using System.Buffers;
+using System.Text;
 using System.Collections.Generic;
 using System.Security.Principal;
 using System.Threading.Tasks;
@@ -96,28 +97,23 @@ public sealed class SwashbuckleAuthMiddleware
     /// <returns>A task that completes when the invoke async operation is complete.</returns>
     public async Task InvokeAsync(HttpContext context)
     {
-        // Fast path: if not swagger, delegate immediately
-        if (!context.Request.Path.StartsWithSegments(_uriPath))
+        if (!context.Request.Path.StartsWithSegments(_uriPath) || CheckAccessKeys(context) || CheckLocalBypass(context))
         {
-            await _next(context)
-                .NoSync();
+            await _next(context).NoSync();
             return;
         }
 
-        if (await CheckAccessKeys(context)
-                .NoSync())
+        if (!CheckCredentials(context, out bool badAttempt))
+        {
+            SetUnauthorized(context, badAttempt);
             return;
-        if (await CheckLocalBypass(context)
-                .NoSync())
-            return;
-        if (await CheckCredentials(context)
-                .NoSync())
-            return;
+        }
 
-        SetUnauthorized(context, badAttempt: false);
+        SetIdentity(context, userNameForIdentity: _username, role: "admin");
+        await _next(context).NoSync();
     }
 
-    private async ValueTask<bool> CheckLocalBypass(HttpContext context)
+    private bool CheckLocalBypass(HttpContext context)
     {
         if (!_localAuthenticationBypassEnabled || !context.IsLocalRequest())
             return false;
@@ -125,13 +121,12 @@ public sealed class SwashbuckleAuthMiddleware
         if (_logger.IsEnabled(LogLevel.Debug))
             _logger.LogDebug("Allowed Swagger access because we're local");
 
-        await _next(context)
-            .NoSync();
         return true;
     }
 
-    private async ValueTask<bool> CheckCredentials(HttpContext context)
+    private bool CheckCredentials(HttpContext context, out bool badAttempt)
     {
+        badAttempt = false;
         if (!context.Request.Headers.TryGetValue(HeaderNames.Authorization, out StringValues authValues))
             return false;
 
@@ -144,48 +139,39 @@ public sealed class SwashbuckleAuthMiddleware
         ReadOnlySpan<char> base64 = authHeader.AsSpan(_basicPrefix.Length)
                                               .Trim();
 
+        badAttempt = true;
         if (base64.IsEmpty)
+            return false;
+
+        int capacity = base64.Length / 4 * 3;
+        byte[]? rentedBytes = null;
+        char[]? rentedChars = null;
+        Span<byte> bytes = capacity <= 512 ? stackalloc byte[capacity] : (rentedBytes = ArrayPool<byte>.Shared.Rent(capacity));
+        try
         {
-            SetUnauthorized(context, badAttempt: true);
-            return true;
+            if (!Convert.TryFromBase64Chars(base64, bytes, out int written))
+                return false;
+
+            Span<char> chars = written <= 512 ? stackalloc char[written] : (rentedChars = ArrayPool<char>.Shared.Rent(written));
+            int length = Encoding.UTF8.GetChars(bytes[..written], chars);
+            ReadOnlySpan<char> decoded = chars[..length];
+            int sep = decoded.IndexOf(':');
+            if (sep <= 0 || sep == length - 1)
+                return false;
+
+            badAttempt = false;
+            return decoded[..sep].Equals(_username, _ordIgnore) && decoded[(sep + 1)..].SequenceEqual(_password);
         }
-
-        // Base64 decode with stackalloc to avoid intermediate string allocation
-        // Max decoded length = (base64Len * 3) / 4
-        int maxLen = (base64.Length * 3) / 4;
-        Span<byte> bytes = maxLen <= 1024 ? stackalloc byte[maxLen] : new byte[maxLen];
-
-        if (!Convert.TryFromBase64Chars(base64, bytes, out int written))
+        finally
         {
-            SetUnauthorized(context, badAttempt: true);
-            return true;
+            if (rentedBytes is not null)
+                ArrayPool<byte>.Shared.Return(rentedBytes, clearArray: true);
+            if (rentedChars is not null)
+                ArrayPool<char>.Shared.Return(rentedChars, clearArray: true);
         }
-
-        string decoded = System.Text.Encoding.UTF8.GetString(bytes.Slice(0, written)); // small, unavoidable
-
-        // Parse "username:password" without Split allocation
-        int sep = decoded.IndexOf(':');
-        if (sep <= 0 || sep == decoded.Length - 1)
-        {
-            SetUnauthorized(context, badAttempt: true);
-            return true;
-        }
-
-        ReadOnlySpan<char> username = decoded.AsSpan(0, sep);
-        ReadOnlySpan<char> password = decoded.AsSpan(sep + 1);
-
-        if (username.Equals(_username, _ordIgnore) && password.SequenceEqual(_password.AsSpan()))
-        {
-            SetIdentity(context, userNameForIdentity: _username, role: "admin");
-            await _next(context)
-                .NoSync();
-            return true;
-        }
-
-        return false;
     }
 
-    private async ValueTask<bool> CheckAccessKeys(HttpContext context)
+    private bool CheckAccessKeys(HttpContext context)
     {
         if (_accessKeyToRole is null)
             return false;
@@ -213,8 +199,6 @@ public sealed class SwashbuckleAuthMiddleware
         if (accessKey is not null && _accessKeyToRole.TryGetValue(accessKey, out string? role))
         {
             SetIdentity(context, userNameForIdentity: "accesskey", role: role);
-            await _next(context)
-                .NoSync();
             return true;
         }
 
